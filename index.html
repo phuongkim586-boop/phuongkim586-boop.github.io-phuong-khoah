@@ -148,8 +148,9 @@ const S = JSON.parse(localStorage.getItem('dsbbgh') || '{}');
 // Link cài đặt nhanh: index.html#u=<link exec>&t=<token>  -> tự lưu, dùng được cho mọi tài khoản / mọi máy
 (function(){
   const h = new URLSearchParams(location.hash.slice(1));
-  if (h.get('u') && h.get('t')) {
-    S.url = h.get('u'); S.token = h.get('t');
+  if (h.get('u') || h.get('t')) {
+    if (h.get('u')) S.url = h.get('u');
+    if (h.get('t')) S.token = h.get('t');
     localStorage.setItem('dsbbgh', JSON.stringify(S));
     history.replaceState(null, '', location.pathname + location.search);
   }
