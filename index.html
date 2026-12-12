@@ -70,6 +70,11 @@
   <label>Mã TOKEN</label><input id="sToken" type="password">
   <label>Tên người kiểm</label><input id="sName">
   <label>User SAP của bạn (để chỉ hiện phiếu MIGO của mình, bỏ trống = xem tất cả)</label><input id="sSap" placeholder="VD: DGMM-KHOAH">
+  <label>Cách đọc ảnh</label>
+  <select id="sRead">
+    <option value="local">Đọc trên máy (miễn phí, không cần key)</option>
+    <option value="ai">AI Gemini trên máy chủ (cần GEMINI_KEY, đọc chữ viết tay tốt hơn)</option>
+  </select>
   <div class="row"><button class="sec" onclick="shareLink()">🔗 Copy link cài đặt gửi đồng nghiệp</button></div>
   <div class="row"><button onclick="saveSettings()">Lưu cài đặt</button></div>
 </div>
@@ -159,8 +164,10 @@
   </div>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script>
 /* ================= TRẠNG THÁI ================= */
+const num = v => { const n = parseFloat(String(v == null ? '' : v).trim().replace(',', '.')); return isNaN(n) ? 0 : n; };
 const S = JSON.parse(localStorage.getItem('dsbbgh') || '{}');
 // Link cài đặt nhanh: index.html#u=<link exec>&t=<token>  -> tự lưu, dùng được cho mọi tài khoản / mọi máy
 (function(){
@@ -178,10 +185,10 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;
 const say = (id, t, cls) => { $(id).innerHTML = t ? '<span class="' + (cls || '') + '">' + esc(t) + '</span>' : ''; };
 const toggle = id => $(id).classList.toggle('hidden');
 
-$('sUrl').value = S.url || ''; $('sToken').value = S.token || ''; $('sName').value = S.name || ''; $('sSap').value = S.sap || '';
+$('sUrl').value = S.url || ''; $('sToken').value = S.token || ''; $('sName').value = S.name || ''; $('sSap').value = S.sap || ''; $('sRead').value = S.read || 'local';
 if (!S.url || !S.token || !S.name) $('settings').classList.remove('hidden');
 function saveSettings(){
-  S.url = $('sUrl').value.trim(); S.token = $('sToken').value.trim(); S.name = $('sName').value.trim(); S.sap = $('sSap').value.trim();
+  S.url = $('sUrl').value.trim(); S.token = $('sToken').value.trim(); S.name = $('sName').value.trim(); S.sap = $('sSap').value.trim(); S.read = $('sRead').value;
   if (!S.name) { alert('Nhập tên người kiểm để ghi nhận đối soát'); return; }
   localStorage.setItem('dsbbgh', JSON.stringify(S)); $('settings').classList.add('hidden');
 }
@@ -195,7 +202,7 @@ function shareLink(){
     () => prompt('Copy link này gửi đồng nghiệp:', link));
 }
 
-async function api(action, data){
+async function api(action, data, quiet){
   if (!S.url || !S.token) { $('settings').classList.remove('hidden'); throw new Error('Nhập link Web App và TOKEN trong Cài đặt'); }
   let j;
   try {
@@ -204,9 +211,9 @@ async function api(action, data){
     j = JSON.parse(await r.text());
   } catch (e) {
     const m = 'Không kết nối được Apps Script. Kiểm tra: link phải có đuôi /exec, Deploy chọn "Anyone", và đã chạy taoSheetMau.';
-    toast(m, 'err'); throw new Error(m);
+    if (!quiet) toast(m, 'err'); throw new Error(m);
   }
-  if (j.error) { toast(j.error, 'err'); throw new Error(j.error); }
+  if (j.error) { if (!quiet) toast(j.error, 'err'); throw new Error(j.error); }
   return j;
 }
 
@@ -242,9 +249,18 @@ function pickSnap(id){
 async function onCaptured(kind, dataUrl){
   const thumb = kind === 'migo' ? 'thumbMigo' : 'thumbBbgh', msg = kind === 'migo' ? 'msgMigo' : 'msgBbgh';
   $(thumb).src = dataUrl; $(thumb).style.display = 'block';
-  say(msg, 'Đang đọc ảnh bằng AI…');
   try {
-    const r = await api('read', { kind: kind, image: dataUrl });
+    let r;
+    if ((S.read || 'local') === 'local') {
+      say(msg, 'Đang đọc ảnh trên máy… (lần đầu tải bộ đọc chữ, khoảng 10–20 giây)');
+      const saveP = api('read', { kind: kind, image: dataUrl }, true).catch(() => ({}));   // lưu ảnh lên Drive làm bằng chứng
+      const d = await localRead(kind, dataUrl);
+      const sv = await saveP;
+      r = { imageId: sv.imageId || '', data: d, warn: d.lines.length ? '' : 'Chưa tách được dòng hàng. Chụp sát bảng hơn, hoặc gõ tay số lượng.' };
+    } else {
+      say(msg, 'Đang đọc ảnh bằng AI…');
+      r = await api('read', { kind: kind, image: dataUrl });
+    }
     const d = r.data;
     if (kind === 'migo') {
       st.imgMigo = r.imageId; st.urlMigo = dataUrl; st.snaps = []; $('snaps').innerHTML = '';
@@ -263,6 +279,84 @@ async function onCaptured(kind, dataUrl){
   } catch (e) { say(msg, e.message, 'err'); }
 }
 
+/* ================= ĐỌC ẢNH TRÊN MÁY (Tesseract) ================= */
+let ocrWorker = null;
+async function getWorker(){
+  if (!ocrWorker) {
+    ocrWorker = await Tesseract.createWorker('vie+eng');
+    await ocrWorker.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
+  }
+  return ocrWorker;
+}
+function prepImage(dataUrl){       // phóng to ảnh nhỏ, chuyển xám để đọc chữ SAP chữ nhỏ
+  return new Promise(res => {
+    const img = new Image();
+    img.onload = () => {
+      const k = img.width < 1600 ? 2 : 1;
+      const c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k;
+      const x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
+      x.filter = 'grayscale(1) contrast(1.3)'; x.drawImage(img, 0, 0, c.width, c.height);
+      res(c);
+    };
+    img.src = dataUrl;
+  });
+}
+async function localRead(kind, dataUrl){
+  const w = await getWorker();
+  const { data } = await w.recognize(await prepImage(dataUrl));
+  const text = data.text || '';
+  return kind === 'migo' ? parseMigo(text) : parseBbgh(text);
+}
+// Số kiểu SAP / Việt Nam: 1.010 = một nghìn không trăm mười; 2,5 = hai phẩy năm
+function numVN(t){
+  t = String(t).replace(/[^\d.,]/g, '');
+  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t)) return parseFloat(t.replace(/\./g, '').replace(',', '.'));
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) return parseFloat(t.replace(/,/g, ''));
+  const n = parseFloat(t.replace(',', '.')); return isNaN(n) ? null : n;
+}
+const NUMTOK = /^\d{1,3}(?:[.,]\d{3})*(?:[.,]\d+)?$|^\d+(?:[.,]\d+)?$/;
+function parseMigo(text){
+  const lines = [];
+  text.split(/\n/).forEach(raw => {
+    const t = raw.replace(/[|\[\]{}]/g, ' ').replace(/\s+/g, ' ').trim();
+    const m = t.match(/^(?:(\d{1,3})\s+)?(\d{5,10})\s+(.+)$/);
+    if (!m) return;
+    const toks = m[3].split(' ');
+    let qty = null, end = toks.length;
+    for (let i = toks.length - 1; i >= 0; i--) {          // số cuối dòng = số lượng
+      if (NUMTOK.test(toks[i])) { if (qty === null) qty = numVN(toks[i]); end = i; }
+      else if (toks[i].length <= 2) end = i;                // P, O, ô tick…
+      else break;
+    }
+    if (qty === null) return;
+    lines.push({ dong: m[1] || String(lines.length + 1), ma: m[2], ten: toks.slice(0, end).join(' '), sl: qty, dvt: '' });
+  });
+  return { so_chung_tu: '', lines: lines };
+}
+const UNIT = '(bộ|bô|bo|cái|cai|chiếc|kg|m|m2|m3|tấm|tam|cuộn|cuon|hộp|hop|thùng|thung|cây|cay|sợi|đôi|ram|gói|lít|can|bao|tờ|quyển|pcs|set)';
+function parseBbgh(text){
+  const lines = [], nums = (text.replace(/\s/g, '').match(/\b4\d{9}\b/g) || []);
+  text.split(/\n/).forEach(raw => {
+    let t = raw.replace(/[|\[\]{}]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (/t[ổo]ng|c[ộo]ng|stt|t[êe]n h[àa]ng|đvt|s[ốo] l[ưu][ợo]ng/i.test(t)) return;
+    t = t.replace(/^[\dlIi!]{1,2}\s*[.)]?\s+/, '').replace(/^[#*]\s*/, '');
+    let name = '', qty = null;
+    const u = t.match(new RegExp('^(.*?)\\s' + UNIT + '\\s+([\\d.,]+)', 'i'));
+    if (u) { name = u[1]; qty = numVN(u[3]); }
+    else {
+      const clean = t.replace(/\([^)]*\)/g, ' ').replace(/\S*[*+x×]\S*\d\S*/gi, ' ');
+      const ns = clean.match(/\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:,\d+)?/g);
+      if (!ns) return;
+      qty = numVN(ns[ns.length - 1]);
+      name = t.slice(0, t.lastIndexOf(ns[ns.length - 1])).trim();
+    }
+    name = name.replace(/^[#*\s]+/, '').trim();
+    if (!name || !/[a-zA-ZÀ-ỹ]{3,}/.test(name) || qty === null || qty === 0) return;
+    lines.push({ ma: '', ten: name, sl: qty, dvt: u ? u[2] : '' });
+  });
+  return { so_chung_tu: nums, lines: lines };
+}
+
 /* ================= BƯỚC 3: GHÉP DÒNG ================= */
 const norm = s => String(s || '').toLowerCase().replace(/đ/g, 'd').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const keyN = s => String(s || '').trim().replace(/^0+(?=.)/, '');
@@ -272,15 +366,18 @@ function sim(a, b){
   let n = 0; A.forEach(x => { if (B.has(x)) n++; });
   return 2 * n / (A.size + B.size);
 }
+function dims(t){ return new Set((String(t || '').match(/\d+(?:[.,]\d+)?/g) || []).map(x => x.replace(',', '.'))); }
+function setSim(A, B){ if (!A.size || !B.size) return 0; let n = 0; A.forEach(x => { if (B.has(x)) n++; }); return 2 * n / (A.size + B.size); }
 function matchLines(migo, bb){
-  const used = new Set(), res = migo.map(() => -1);
-  migo.forEach((m, i) => { const k = bb.findIndex((b, j) => !used.has(j) && b.ma && m.mat && keyN(b.ma) === keyN(m.mat)); if (k >= 0) { res[i] = k; used.add(k); } });
-  migo.forEach((m, i) => {
-    if (res[i] >= 0) return;
-    let best = -1, bs = 0.34;
-    bb.forEach((b, j) => { if (used.has(j)) return; const s = sim(m.text, b.ten); if (s > bs) { bs = s; best = j; } });
-    if (best >= 0) { res[i] = best; used.add(best); }
-  });
+  const pairs = [];
+  migo.forEach((m, i) => bb.forEach((b, j) => {
+    let sc = (b.ma && m.mat && keyN(b.ma) === keyN(m.mat)) ? 3 : Math.max(sim(m.text, b.ten), setSim(dims(m.text), dims(b.ten)));
+    if (b.sl != null && Math.abs(num(m.qty) - Number(b.sl)) < 1e-9) sc += 0.2;
+    pairs.push([sc, i, j]);
+  }));
+  pairs.sort((a, b) => b[0] - a[0]);
+  const res = migo.map(() => -1), used = new Set();
+  pairs.forEach(([sc, i, j]) => { if (sc >= 0.3 && res[i] < 0 && !used.has(j)) { res[i] = j; used.add(j); } });
   if (migo.length === bb.length) migo.forEach((m, i) => { if (res[i] < 0) { const k = bb.findIndex((b, j) => !used.has(j)); if (k >= 0) { res[i] = k; used.add(k); } } });
   return { res: res, unused: bb.map((b, j) => j).filter(j => !used.has(j)) };
 }
@@ -318,7 +415,6 @@ function buildCompare(){
   mark();
 }
 
-const num = v => { const n = parseFloat(String(v == null ? '' : v).trim().replace(',', '.')); return isNaN(n) ? 0 : n; };
 function mark(){
   document.querySelectorAll('#cmpBody tr').forEach(tr => {
     const a = num(tr.querySelector('.mq').value), b = num(tr.querySelector('.bq').value);
