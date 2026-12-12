@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Đối soát MIGO - BBGH</title>
+<style>
+  :root{--blue:#1565c0;--green:#2e7d32;--red:#c62828}
+  *{box-sizing:border-box}
+  body{font-family:Arial,sans-serif;margin:0;padding:12px;background:#eef2f6;color:#222}
+  header{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+  h1{font-size:18px;margin:0;color:#0d47a1}
+  .card{background:#fff;border-radius:10px;padding:12px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+  .step{font-weight:bold;margin-bottom:8px}
+  .step span{display:inline-block;background:var(--blue);color:#fff;border-radius:50%;width:22px;height:22px;text-align:center;line-height:22px;margin-right:6px;font-size:13px}
+  label{display:block;font-size:13px;margin:8px 0 3px;color:#555}
+  input,select{width:100%;padding:9px;font-size:15px;border:1px solid #ccc;border-radius:6px}
+  button{padding:11px 14px;font-size:15px;border:0;border-radius:8px;background:var(--blue);color:#fff;cursor:pointer}
+  button.green{background:var(--green)} button.sec{background:#757575} button.small{padding:6px 10px;font-size:13px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px} .row>button{flex:1}
+  .snap{border:1px solid #ddd;border-radius:8px;padding:8px;margin-top:6px;cursor:pointer}
+  .snap.sel{border:2px solid var(--blue);background:#e3f2fd}
+  .thumb{width:100%;max-height:30vh;object-fit:contain;border-radius:6px;border:1px solid #ddd;margin-top:8px;display:none}
+  .tbl{overflow-x:auto}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{border-bottom:1px solid #eee;padding:6px 4px;text-align:left;vertical-align:top}
+  th{background:#e3f2fd}
+  td input{padding:6px;font-size:14px;min-width:68px}
+  small{color:#777}
+  .ok{color:var(--green);font-weight:bold} .err{color:var(--red);font-weight:bold}
+  tr.bad td{background:#ffebee}
+  .msg{font-size:14px;margin-top:8px}
+  .big{font-size:18px;padding:12px;border-radius:8px;text-align:center}
+  .hidden{display:none}
+  #photos{position:sticky;top:0;z-index:5;background:#fff;display:flex;gap:6px;padding-bottom:6px}
+  #photos img{flex:1;min-width:0;max-height:30vh;object-fit:contain;border:1px solid #ddd;border-radius:6px}
+  /* ===== Camera ===== */
+  #cam{position:fixed;inset:0;background:#000;z-index:100;display:none;flex-direction:column}
+  #cam video{flex:1;width:100%;object-fit:cover;min-height:0}
+  #camTop{position:absolute;top:0;left:0;right:0;padding:12px;padding-top:max(12px,env(safe-area-inset-top));display:flex;gap:8px;align-items:center;background:linear-gradient(#000a,#0000)}
+  #camTitle{flex:1;color:#fff;font-weight:bold;font-size:16px}
+  #frame{position:absolute;left:6%;right:6%;top:20%;bottom:24%;border:3px solid #ffb300;border-radius:12px;box-shadow:0 0 0 2000px #0006;pointer-events:none;transition:border-color .2s}
+  #frame.good{border-color:#43a047}
+  #camStatus{position:absolute;top:13%;left:50%;transform:translateX(-50%);background:#000b;color:#fff;padding:8px 14px;border-radius:20px;font-size:14px;white-space:nowrap}
+  #camBottom{position:absolute;bottom:0;left:0;right:0;padding:16px;padding-bottom:max(16px,env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:space-between;background:linear-gradient(#0000,#000a)}
+  #shutter{width:72px;height:72px;border-radius:50%;background:#fff;border:5px solid #90caf9;padding:0}
+  .camBtn{background:#fff3;color:#fff;font-size:14px;padding:9px 12px;border-radius:8px}
+  .camBtn.on{background:#ffb300;color:#000}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>📋 Đối soát MIGO – BBGH</h1>
+  <button class="small sec" onclick="toggle('settings')">⚙ Cài đặt</button>
+</header>
+
+<div class="card hidden" id="settings">
+  <label>Link Web App (…/exec)</label><input id="sUrl">
+  <label>Mã TOKEN</label><input id="sToken" type="password">
+  <label>Tên người kiểm</label><input id="sName">
+  <label>User SAP của bạn (để chỉ hiện phiếu MIGO của mình, bỏ trống = xem tất cả)</label><input id="sSap" placeholder="VD: DGMM-KHOAH">
+  <div class="row"><button class="sec" onclick="shareLink()">🔗 Copy link cài đặt gửi đồng nghiệp</button></div>
+  <div class="row"><button onclick="saveSettings()">Lưu cài đặt</button></div>
+</div>
+
+<!-- BƯỚC 1: SỐ LIỆU MIGO -->
+<div class="card">
+  <div class="step"><span>1</span>Số liệu MIGO (chưa lưu)</div>
+  <div class="row">
+    <button class="sec" onclick="loadPending()">💻 Lấy từ máy tính</button>
+    <button onclick="openCam('migo')">📷 Quét màn hình MIGO</button>
+  </div>
+  <div id="snaps"></div>
+  <img id="thumbMigo" class="thumb">
+  <div id="msgMigo" class="msg"></div>
+</div>
+
+<!-- BƯỚC 2: BBGH -->
+<div class="card">
+  <div class="step"><span>2</span>Biên bản giao hàng</div>
+  <div class="row"><button class="green" onclick="openCam('bbgh')">📷 Quét BBGH</button></div>
+  <img id="thumbBbgh" class="thumb">
+  <label>Số BBGH</label><input id="bbghNo">
+  <div id="msgBbgh" class="msg"></div>
+</div>
+
+<!-- BƯỚC 3: ĐỐI CHIẾU -->
+<div class="card hidden" id="cmpCard">
+  <div class="step"><span>3</span>Đối chiếu – kiểm tra lại rồi xác nhận</div>
+  <div id="photos"></div>
+  <div id="cmpInfo" class="msg"></div>
+  <div class="tbl"><table>
+    <thead><tr><th>Dòng / Mã MIGO</th><th>SL MIGO</th><th>SL BBGH</th><th></th></tr></thead>
+    <tbody id="cmpBody"></tbody>
+  </table></div>
+  <p style="font-size:13px;margin:12px 0 0">Có trên BBGH nhưng chưa có trong MIGO:</p>
+  <div id="extras"></div>
+  <div class="row">
+    <button class="sec" onclick="addExtra()">+ Thêm dòng</button>
+    <button class="sec" onclick="fillAll()">= Khớp hết</button>
+  </div>
+  <div class="row"><button class="green" onclick="confirmCompare()">✔ Xác nhận đối soát</button></div>
+  <div id="msgCmp" class="msg"></div>
+</div>
+
+<div class="card hidden" id="resCard"><div id="resBox"></div></div>
+
+<!-- CAMERA -->
+<div id="cam">
+  <video id="video" playsinline muted></video>
+  <div id="frame"></div>
+  <div id="camTop">
+    <div id="camTitle">Quét</div>
+    <button class="camBtn hidden" id="torchBtn" onclick="toggleTorch()">⚡ Đèn</button>
+    <button class="camBtn on" id="autoBtn" onclick="toggleAuto()">Tự động chụp</button>
+  </div>
+  <div id="camStatus">Đưa giấy vào khung…</div>
+  <div id="camBottom">
+    <button class="camBtn" onclick="closeCam()">✕ Đóng</button>
+    <button id="shutter" onclick="capture()"></button>
+    <span style="width:70px"></span>
+  </div>
+</div>
+
+<script>
+/* ================= TRẠNG THÁI ================= */
+const S = JSON.parse(localStorage.getItem('dsbbgh') || '{}');
+// Link cài đặt nhanh: index.html#u=<link exec>&t=<token>  -> tự lưu, dùng được cho mọi tài khoản / mọi máy
+(function(){
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('u') && h.get('t')) {
+    S.url = h.get('u'); S.token = h.get('t');
+    localStorage.setItem('dsbbgh', JSON.stringify(S));
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+})();
+const st = { snaps: [], migo: null, bbgh: null, imgMigo: '', imgBbgh: '', urlMigo: '', urlBbgh: '', pair: [], extras: [] };
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const say = (id, t, cls) => { $(id).innerHTML = t ? '<span class="' + (cls || '') + '">' + esc(t) + '</span>' : ''; };
+const toggle = id => $(id).classList.toggle('hidden');
+
+$('sUrl').value = S.url || ''; $('sToken').value = S.token || ''; $('sName').value = S.name || ''; $('sSap').value = S.sap || '';
+if (!S.url || !S.token || !S.name) $('settings').classList.remove('hidden');
+function saveSettings(){
+  S.url = $('sUrl').value.trim(); S.token = $('sToken').value.trim(); S.name = $('sName').value.trim(); S.sap = $('sSap').value.trim();
+  if (!S.name) { alert('Nhập tên người kiểm để ghi nhận đối soát'); return; }
+  localStorage.setItem('dsbbgh', JSON.stringify(S)); $('settings').classList.add('hidden');
+}
+
+function shareLink(){
+  const u = $('sUrl').value.trim(), t = $('sToken').value.trim();
+  if (!u || !t) { alert('Nhập link Web App và TOKEN trước'); return; }
+  const link = location.origin + location.pathname + '#u=' + encodeURIComponent(u) + '&t=' + encodeURIComponent(t);
+  (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(
+    () => alert('Đã copy link. Gửi qua Zalo cho đồng nghiệp: mở link là dùng được ngay, chỉ cần nhập tên.'),
+    () => prompt('Copy link này gửi đồng nghiệp:', link));
+}
+
+async function api(action, data){
+  if (!S.url || !S.token) { $('settings').classList.remove('hidden'); throw new Error('Nhập link Web App và TOKEN trong Cài đặt'); }
+  const r = await fetch(S.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(Object.assign({ action: action, token: S.token }, data || {})) });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error);
+  return j;
+}
+
+/* ================= BƯỚC 1: MIGO ================= */
+async function loadPending(){
+  say('msgMigo', 'Đang tải phiếu MIGO từ máy tính…');
+  try {
+    const r = await api('pending');
+    st.snaps = S.sap ? r.list.filter(x => String(x.sapUser).toUpperCase() === S.sap.toUpperCase()) : r.list;
+    if (!st.snaps.length) { $('snaps').innerHTML = ''; say('msgMigo', 'Chưa có phiếu. Trên máy tính chạy DocMIGO.vbs khi MIGO đã nhập xong (chưa lưu).', 'err'); return; }
+    say('msgMigo', '');
+    renderSnaps(); pickSnap(st.snaps[0].id);
+  } catch (e) { say('msgMigo', e.message, 'err'); }
+}
+function renderSnaps(){
+  $('snaps').innerHTML = st.snaps.map(s =>
+    '<div class="snap' + (st.migo && st.migo.snapId === s.id ? ' sel' : '') + '" onclick="pickSnap(\'' + s.id + '\')">' +
+    '<b>' + esc(s.ref || '(không số)') + '</b> · ' + s.lines.length + ' dòng<br><small>' + esc(s.time) + ' · ' + esc(s.sapUser) + '</small></div>').join('');
+}
+function pickSnap(id){
+  const s = st.snaps.find(x => x.id === id); if (!s) return;
+  st.migo = { snapId: s.id, ref: s.ref, lines: s.lines.map(l => ({ zeile: l.zeile, mat: l.mat, text: l.text, qty: l.qty, unit: l.unit })) };
+  st.imgMigo = ''; st.urlMigo = ''; $('thumbMigo').style.display = 'none';
+  renderSnaps(); buildCompare();
+}
+
+/* ================= ĐỌC ẢNH ================= */
+async function onCaptured(kind, dataUrl){
+  const thumb = kind === 'migo' ? 'thumbMigo' : 'thumbBbgh', msg = kind === 'migo' ? 'msgMigo' : 'msgBbgh';
+  $(thumb).src = dataUrl; $(thumb).style.display = 'block';
+  say(msg, 'Đang đọc ảnh bằng AI…');
+  try {
+    const r = await api('read', { kind: kind, image: dataUrl });
+    const d = r.data;
+    if (kind === 'migo') {
+      st.imgMigo = r.imageId; st.urlMigo = dataUrl; st.snaps = []; $('snaps').innerHTML = '';
+      st.migo = { snapId: '', ref: d ? String(d.so_chung_tu || '') : '',
+        lines: d ? (d.lines || []).map((l, i) => ({ zeile: l.dong || String(i + 1), mat: l.ma || '', text: l.ten || '', qty: l.sl || 0, unit: l.dvt || '' })) : [] };
+      say(msg, r.warn || ('Đọc được ' + st.migo.lines.length + ' dòng MIGO. Kiểm tra lại số lượng ở bước 3.'), r.warn ? 'err' : 'ok');
+    } else {
+      st.imgBbgh = r.imageId; st.urlBbgh = dataUrl;
+      st.bbgh = d ? { nums: [].concat(d.so_chung_tu || []).map(String), lines: d.lines || [] } : { nums: [], lines: [] };
+      if (d && d.so_bbgh && !$('bbghNo').value) $('bbghNo').value = d.so_bbgh;
+      say(msg, r.warn || ('Đọc được ' + st.bbgh.lines.length + ' dòng hàng' + (st.bbgh.nums.length ? ' · số: ' + st.bbgh.nums.join(', ') : '')), r.warn ? 'err' : 'ok');
+    }
+    buildCompare();
+  } catch (e) { say(msg, e.message, 'err'); }
+}
+
+/* ================= BƯỚC 3: GHÉP DÒNG ================= */
+const norm = s => String(s || '').toLowerCase().replace(/đ/g, 'd').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const keyN = s => String(s || '').trim().replace(/^0+(?=.)/, '');
+function sim(a, b){
+  const A = new Set(norm(a).split(' ').filter(Boolean)), B = new Set(norm(b).split(' ').filter(Boolean));
+  if (!A.size || !B.size) return 0;
+  let n = 0; A.forEach(x => { if (B.has(x)) n++; });
+  return 2 * n / (A.size + B.size);
+}
+function matchLines(migo, bb){
+  const used = new Set(), res = migo.map(() => -1);
+  migo.forEach((m, i) => { const k = bb.findIndex((b, j) => !used.has(j) && b.ma && m.mat && keyN(b.ma) === keyN(m.mat)); if (k >= 0) { res[i] = k; used.add(k); } });
+  migo.forEach((m, i) => {
+    if (res[i] >= 0) return;
+    let best = -1, bs = 0.34;
+    bb.forEach((b, j) => { if (used.has(j)) return; const s = sim(m.text, b.ten); if (s > bs) { bs = s; best = j; } });
+    if (best >= 0) { res[i] = best; used.add(best); }
+  });
+  if (migo.length === bb.length) migo.forEach((m, i) => { if (res[i] < 0) { const k = bb.findIndex((b, j) => !used.has(j)); if (k >= 0) { res[i] = k; used.add(k); } } });
+  return { res: res, unused: bb.map((b, j) => j).filter(j => !used.has(j)) };
+}
+
+function buildCompare(){
+  if (!st.migo || !st.migo.lines.length) { $('cmpCard').classList.add('hidden'); return; }
+  const bb = st.bbgh ? st.bbgh.lines : [];
+  const m = matchLines(st.migo.lines, bb);
+  st.pair = m.res;
+  $('photos').innerHTML = (st.urlBbgh ? '<img src="' + st.urlBbgh + '">' : '') + (st.urlMigo ? '<img src="' + st.urlMigo + '">' : '');
+  const warn = st.bbgh && st.bbgh.nums.length && st.migo.ref && st.bbgh.nums.indexOf(keyN(st.migo.ref)) < 0 && st.bbgh.nums.map(keyN).indexOf(keyN(st.migo.ref)) < 0;
+  $('cmpInfo').innerHTML = 'MIGO <b>' + esc(st.migo.ref || '') + '</b> · ' + st.migo.lines.length + ' dòng' +
+    (st.bbgh ? '' : '<br><span class="err">Chưa quét BBGH – có thể nhập tay SL BBGH.</span>') +
+    (warn ? '<br><span class="err">⚠ Số trên BBGH (' + esc(st.bbgh.nums.join(', ')) + ') khác số MIGO</span>' : '');
+  $('cmpBody').innerHTML = st.migo.lines.map((l, i) => {
+    const b = m.res[i] >= 0 ? bb[m.res[i]] : null;
+    return '<tr id="r' + i + '"><td>' + esc(l.zeile) + ' · ' + esc(l.mat) + '<br><small>' + esc(l.text) + '</small>' +
+      '<br><small>BBGH: ' + (b ? esc(b.ten || b.ma) : '<i>chưa ghép</i>') + '</small></td>' +
+      '<td><input class="mq" data-i="' + i + '" value="' + esc(l.qty) + '" inputmode="decimal" oninput="mark()"> <small>' + esc(l.unit) + '</small></td>' +
+      '<td><input class="bq" data-i="' + i + '" value="' + (b && b.sl != null ? esc(b.sl) : '') + '" inputmode="decimal" oninput="mark()"></td>' +
+      '<td class="st"></td></tr>';
+  }).join('');
+  $('extras').innerHTML = '';
+  m.unused.forEach(j => addExtra(bb[j].ma ? bb[j].ma + ' ' + (bb[j].ten || '') : bb[j].ten, bb[j].sl));
+  $('cmpCard').classList.remove('hidden'); $('resCard').classList.add('hidden');
+  mark();
+}
+
+const num = v => { const n = parseFloat(String(v == null ? '' : v).trim().replace(',', '.')); return isNaN(n) ? 0 : n; };
+function mark(){
+  document.querySelectorAll('#cmpBody tr').forEach(tr => {
+    const a = num(tr.querySelector('.mq').value), b = num(tr.querySelector('.bq').value);
+    const okk = Math.abs(a - b) < 1e-9;
+    tr.className = okk ? '' : 'bad';
+    tr.querySelector('.st').innerHTML = okk ? '<span class="ok">✔</span>' : '<span class="err">✖</span>';
+  });
+}
+function fillAll(){ document.querySelectorAll('#cmpBody tr').forEach(tr => { tr.querySelector('.bq').value = tr.querySelector('.mq').value; }); mark(); }
+function addExtra(text, qty){
+  const d = document.createElement('div'); d.className = 'row';
+  d.innerHTML = '<input class="xt" style="flex:3" placeholder="Mã / tên hàng" value="' + esc(text || '') + '">' +
+    '<input class="xq" style="flex:1" placeholder="SL" inputmode="decimal" value="' + esc(qty == null ? '' : qty) + '">' +
+    '<button class="small sec" onclick="this.parentNode.remove()">✕</button>';
+  $('extras').appendChild(d);
+}
+
+async function confirmCompare(){
+  const rows = [...document.querySelectorAll('#cmpBody tr')].map((tr, i) => {
+    const l = st.migo.lines[i], b = st.pair[i] >= 0 && st.bbgh ? st.bbgh.lines[st.pair[i]] : null;
+    return { zeile: l.zeile, mat: l.mat, text: l.text, unit: l.unit, migo: num(tr.querySelector('.mq').value),
+             bbgh: tr.querySelector('.bq').value.trim(), bbText: b ? (b.ten || b.ma || '') : '' };
+  });
+  const extras = [...$('extras').children].map(d => ({ mat: '', text: d.querySelector('.xt').value, qty: d.querySelector('.xq').value }))
+    .filter(x => x.text.trim() && x.qty.trim());
+  say('msgCmp', 'Đang ghi nhận…');
+  try {
+    const r = await api('compare', { snapId: st.migo.snapId, ref: st.migo.ref, bbghNo: $('bbghNo').value, checker: S.name || '',
+      imgBbgh: st.imgBbgh, imgMigo: st.imgMigo, rows: rows, extras: extras });
+    say('msgCmp', '');
+    const bad = r.rows.filter(x => x.diff !== 0);
+    $('resBox').innerHTML = (r.status === 'OK'
+      ? '<div class="big" style="background:#e8f5e9"><span class="ok">✅ KHỚP ' + r.rows.length + ' dòng</span><br><small>' +
+        (r.fromScript ? 'Quay lại máy tính, bấm YES để lưu MIGO' : 'Có thể bấm Lưu MIGO trên SAP') + '</small></div>'
+      : '<div class="big" style="background:#ffebee"><span class="err">❌ LỆCH ' + bad.length + ' dòng – KHÔNG lưu</span><br><small>Sửa MIGO rồi đối soát lại</small></div>' +
+        '<table style="margin-top:8px">' + bad.map(x => '<tr class="bad"><td>' + esc(x.zeile) + ' ' + esc(x.mat || x.bbText) + '<br><small>' + esc(x.text) +
+        '</small></td><td>MIGO ' + esc(x.migo) + '<br>BBGH ' + esc(x.bbgh) + '</td><td class="err">' + esc(x.note) + '</td></tr>').join('') + '</table>') +
+      '<div class="row"><button class="sec" onclick="resetAll()">Phiếu mới</button></div>';
+    $('resCard').classList.remove('hidden'); $('resCard').scrollIntoView({ behavior: 'smooth' });
+  } catch (e) { say('msgCmp', e.message, 'err'); }
+}
+function resetAll(){
+  Object.assign(st, { snaps: [], migo: null, bbgh: null, imgMigo: '', imgBbgh: '', urlMigo: '', urlBbgh: '', pair: [] });
+  ['thumbMigo', 'thumbBbgh'].forEach(x => $(x).style.display = 'none');
+  ['msgMigo', 'msgBbgh', 'msgCmp'].forEach(x => say(x, ''));
+  $('snaps').innerHTML = ''; $('bbghNo').value = '';
+  $('cmpCard').classList.add('hidden'); $('resCard').classList.add('hidden');
+  window.scrollTo(0, 0);
+}
+
+/* ================= CAMERA: KHUNG NGẮM, TỰ BẮT NÉT, TỰ CHỤP ================= */
+const cam = { stream: null, kind: '', timer: null, auto: true, torch: false, t0: 0, maxSharp: 0, stable: 0, prev: null, busy: false };
+const small = document.createElement('canvas'), sctx = small.getContext('2d', { willReadFrequently: true });
+
+async function openCam(kind){
+  cam.kind = kind; cam.busy = false;
+  $('camTitle').textContent = kind === 'migo' ? 'Quét màn hình MIGO' : 'Quét BBGH';
+  $('camStatus').textContent = 'Đưa giấy / màn hình vào khung…';
+  $('cam').style.display = 'flex';
+  try {
+    cam.stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+  } catch (e) {
+    closeCam(); alert('Không mở được camera: ' + e.message + '\nHãy cho phép trình duyệt dùng camera.'); return;
+  }
+  const v = $('video'); v.srcObject = cam.stream; await v.play();
+  const track = cam.stream.getVideoTracks()[0];
+  const caps = track.getCapabilities ? track.getCapabilities() : {};
+  $('torchBtn').classList.toggle('hidden', !caps.torch);
+  try { if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
+  cam.t0 = Date.now(); cam.maxSharp = 0; cam.stable = 0; cam.prev = null;
+  cam.timer = setInterval(tick, 200);
+}
+
+function closeCam(){
+  clearInterval(cam.timer);
+  if (cam.stream) cam.stream.getTracks().forEach(t => t.stop());
+  cam.stream = null; cam.torch = false; $('torchBtn').classList.remove('on');
+  $('cam').style.display = 'none'; $('frame').classList.remove('good');
+}
+
+async function toggleTorch(){
+  const track = cam.stream && cam.stream.getVideoTracks()[0]; if (!track) return;
+  cam.torch = !cam.torch;
+  try { await track.applyConstraints({ advanced: [{ torch: cam.torch }] }); } catch (e) { cam.torch = false; }
+  $('torchBtn').classList.toggle('on', cam.torch);
+}
+function toggleAuto(){ cam.auto = !cam.auto; $('autoBtn').classList.toggle('on', cam.auto); }
+
+function tick(){
+  const v = $('video'); if (!v.videoWidth || cam.busy) return;
+  const w = 160, h = Math.round(160 * v.videoHeight / v.videoWidth);
+  small.width = w; small.height = h; sctx.drawImage(v, 0, 0, w, h);
+  const d = sctx.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) g[i] = d[i * 4] * .299 + d[i * 4 + 1] * .587 + d[i * 4 + 2] * .114;
+  let s = 0, s2 = 0, n = 0;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x, l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w];
+    s += l; s2 += l * l; n++;
+  }
+  const sharp = s2 / n - (s / n) * (s / n);
+  let diff = 99;
+  if (cam.prev && cam.prev.length === g.length) { diff = 0; for (let i = 0; i < g.length; i += 4) diff += Math.abs(g[i] - cam.prev[i]); diff /= g.length / 4; }
+  cam.prev = g;
+  cam.maxSharp = Math.max(cam.maxSharp * 0.995, sharp);
+
+  const good = Date.now() - cam.t0 > 1200 && diff < 4 && sharp > 30 && sharp >= 0.75 * cam.maxSharp;
+  cam.stable = good ? cam.stable + 1 : 0;
+  $('frame').classList.toggle('good', good);
+  $('camStatus').textContent = diff >= 4 ? 'Giữ yên máy…' : (good ? 'Rõ nét – đang chụp…' : 'Đang bắt nét…');
+  if (cam.auto && cam.stable >= 4) capture();
+}
+
+function capture(){
+  const v = $('video'); if (!v.videoWidth || cam.busy) return;
+  cam.busy = true;
+  const k = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  const url = c.toDataURL('image/jpeg', 0.85), kind = cam.kind;
+  if (navigator.vibrate) navigator.vibrate(80);
+  closeCam();
+  onCaptured(kind, url);
+}
+</script>
+</body>
+</html>
