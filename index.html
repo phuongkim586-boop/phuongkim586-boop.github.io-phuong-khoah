@@ -34,6 +34,10 @@
   .hidden{display:none}
   #photos{position:sticky;top:0;z-index:5;background:#fff;display:flex;gap:6px;padding-bottom:6px}
   #photos img{flex:1;min-width:0;max-height:30vh;object-fit:contain;border:1px solid #ddd;border-radius:6px}
+  #toast{position:fixed;top:10px;left:10px;right:10px;z-index:200;display:none;padding:12px;border-radius:8px;background:#333;color:#fff;font-size:15px;box-shadow:0 2px 8px #0005}
+  #toast.err{background:#c62828} #toast.ok{background:#2e7d32}
+  #verdict{font-size:17px;font-weight:bold;text-align:center;padding:10px;border-radius:8px;margin:8px 0}
+  #verdict.okv{background:#e8f5e9;color:#2e7d32} #verdict.badv{background:#ffebee;color:#c62828}
   .paste{margin-top:8px;border:2px dashed #90caf9;border-radius:8px;padding:12px;text-align:center;color:#1565c0;font-size:14px;cursor:pointer;outline:none}
   .paste:focus{border-color:#1565c0;background:#e3f2fd}
   /* ===== Camera ===== */
@@ -52,6 +56,7 @@
 </head>
 <body>
 
+<div id="toast" onclick="this.style.display='none'"></div>
 <header>
   <h1>📋 Đối soát MIGO – BBGH</h1>
   <button class="small sec" onclick="toggle('settings')">⚙ Cài đặt</button>
@@ -103,6 +108,7 @@
   <div class="step"><span>3</span>Đối chiếu – kiểm tra lại rồi xác nhận</div>
   <div id="photos"></div>
   <div id="cmpInfo" class="msg"></div>
+  <div id="verdict"></div>
   <div class="tbl"><table>
     <thead><tr><th>Dòng / Mã MIGO</th><th>SL MIGO</th><th>SL BBGH</th><th></th></tr></thead>
     <tbody id="cmpBody"></tbody>
@@ -173,11 +179,22 @@ function shareLink(){
 
 async function api(action, data){
   if (!S.url || !S.token) { $('settings').classList.remove('hidden'); throw new Error('Nhập link Web App và TOKEN trong Cài đặt'); }
-  const r = await fetch(S.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(Object.assign({ action: action, token: S.token }, data || {})) });
-  const j = await r.json();
-  if (j.error) throw new Error(j.error);
+  let j;
+  try {
+    const r = await fetch(S.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(Object.assign({ action: action, token: S.token }, data || {})) });
+    j = JSON.parse(await r.text());
+  } catch (e) {
+    const m = 'Không kết nối được Apps Script. Kiểm tra: link phải có đuôi /exec, Deploy chọn "Anyone", và đã chạy taoSheetMau.';
+    toast(m, 'err'); throw new Error(m);
+  }
+  if (j.error) { toast(j.error, 'err'); throw new Error(j.error); }
   return j;
+}
+
+function toast(t, cls){
+  const d = $('toast'); d.textContent = t; d.className = cls || ''; d.style.display = 'block';
+  clearTimeout(d._t); d._t = setTimeout(() => d.style.display = 'none', 7000);
 }
 
 /* ================= BƯỚC 1: MIGO ================= */
@@ -223,6 +240,8 @@ async function onCaptured(kind, dataUrl){
       say(msg, r.warn || ('Đọc được ' + st.bbgh.lines.length + ' dòng hàng' + (st.bbgh.nums.length ? ' · số: ' + st.bbgh.nums.join(', ') : '')), r.warn ? 'err' : 'ok');
     }
     buildCompare();
+    if (!$('cmpCard').classList.contains('hidden')) $('cmpCard').scrollIntoView({ behavior: 'smooth' });
+    if (r.warn) toast(r.warn, 'err');
   } catch (e) { say(msg, e.message, 'err'); }
 }
 
@@ -249,7 +268,15 @@ function matchLines(migo, bb){
 }
 
 function buildCompare(){
-  if (!st.migo || !st.migo.lines.length) { $('cmpCard').classList.add('hidden'); return; }
+  if (st.migo && st.migo.manual) st.migo = st.migo.snapId ? { snapId: st.migo.snapId, ref: st.migo.ref, lines: [] } : null;
+  const hasBb = st.bbgh && st.bbgh.lines.length;
+  if ((!st.migo || !st.migo.lines.length) && !hasBb && !st.urlBbgh && !st.urlMigo) { $('cmpCard').classList.add('hidden'); return; }
+  if (!st.migo || !st.migo.lines.length) {
+    // Chưa có số MIGO: lấy dòng theo BBGH, người dùng gõ SL MIGO
+    st.migo = { snapId: st.migo ? st.migo.snapId : '', ref: st.migo ? st.migo.ref : '', manual: true,
+      lines: hasBb ? st.bbgh.lines.map((b, i) => ({ zeile: String(i + 1), mat: b.ma || '', text: b.ten || '', qty: '', unit: b.dvt || '' }))
+                   : [{ zeile: '1', mat: '', text: '', qty: '', unit: '' }] };
+  }
   const bb = st.bbgh ? st.bbgh.lines : [];
   const m = matchLines(st.migo.lines, bb);
   st.pair = m.res;
@@ -257,6 +284,7 @@ function buildCompare(){
   const warn = st.bbgh && st.bbgh.nums.length && st.migo.ref && st.bbgh.nums.indexOf(keyN(st.migo.ref)) < 0 && st.bbgh.nums.map(keyN).indexOf(keyN(st.migo.ref)) < 0;
   $('cmpInfo').innerHTML = 'MIGO <b>' + esc(st.migo.ref || '') + '</b> · ' + st.migo.lines.length + ' dòng' +
     (st.bbgh ? '' : '<br><span class="err">Chưa quét BBGH – có thể nhập tay SL BBGH.</span>') +
+    (st.migo.manual ? '<br><span class="err">Chưa đọc được số MIGO – gõ SL MIGO vào cột SL MIGO.</span>' : '') +
     (warn ? '<br><span class="err">⚠ Số trên BBGH (' + esc(st.bbgh.nums.join(', ')) + ') khác số MIGO</span>' : '');
   $('cmpBody').innerHTML = st.migo.lines.map((l, i) => {
     const b = m.res[i] >= 0 ? bb[m.res[i]] : null;
@@ -280,14 +308,20 @@ function mark(){
     tr.className = okk ? '' : 'bad';
     tr.querySelector('.st').innerHTML = okk ? '<span class="ok">✔</span>' : '<span class="err">✖</span>';
   });
+  const rows = document.querySelectorAll('#cmpBody tr').length, bad = document.querySelectorAll('#cmpBody tr.bad').length;
+  const ext = [...document.querySelectorAll('#extras .xq')].filter(x => num(x.value)).length;
+  const v = $('verdict');
+  if (bad + ext === 0) { v.className = 'okv'; v.textContent = '✅ KHỚP ' + rows + '/' + rows + ' dòng – bấm Xác nhận để ghi nhận'; }
+  else { v.className = 'badv'; v.textContent = '❌ LỆCH ' + (bad + ext) + ' dòng' + (ext ? ' (có ' + ext + ' dòng BBGH chưa có trong MIGO)' : '') + ' – chưa được lưu MIGO'; }
 }
 function fillAll(){ document.querySelectorAll('#cmpBody tr').forEach(tr => { tr.querySelector('.bq').value = tr.querySelector('.mq').value; }); mark(); }
 function addExtra(text, qty){
   const d = document.createElement('div'); d.className = 'row';
   d.innerHTML = '<input class="xt" style="flex:3" placeholder="Mã / tên hàng" value="' + esc(text || '') + '">' +
-    '<input class="xq" style="flex:1" placeholder="SL" inputmode="decimal" value="' + esc(qty == null ? '' : qty) + '">' +
-    '<button class="small sec" onclick="this.parentNode.remove()">✕</button>';
+    '<input class="xq" style="flex:1" placeholder="SL" inputmode="decimal" oninput="mark()" value="' + esc(qty == null ? '' : qty) + '">' +
+    '<button class="small sec" onclick="this.parentNode.remove();mark()">✕</button>';
   $('extras').appendChild(d);
+  mark();
 }
 
 async function confirmCompare(){
@@ -312,6 +346,7 @@ async function confirmCompare(){
         '</small></td><td>MIGO ' + esc(x.migo) + '<br>BBGH ' + esc(x.bbgh) + '</td><td class="err">' + esc(x.note) + '</td></tr>').join('') + '</table>') +
       '<div class="row"><button class="sec" onclick="resetAll()">Phiếu mới</button></div>';
     $('resCard').classList.remove('hidden'); $('resCard').scrollIntoView({ behavior: 'smooth' });
+    toast(r.status === 'OK' ? '✅ Đã ghi nhận: KHỚP' : '❌ Đã ghi nhận: LỆCH ' + bad.length + ' dòng', r.status === 'OK' ? 'ok' : 'err');
   } catch (e) { say('msgCmp', e.message, 'err'); }
 }
 function resetAll(){
