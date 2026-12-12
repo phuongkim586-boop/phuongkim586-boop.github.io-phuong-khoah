@@ -59,7 +59,10 @@
 <div id="toast" onclick="this.style.display='none'"></div>
 <header>
   <h1>📋 Đối soát MIGO – BBGH</h1>
-  <button class="small sec" onclick="toggle('settings')">⚙ Cài đặt</button>
+  <span>
+    <button class="small sec" onclick="resetAll()">↺ Làm lại</button>
+    <button class="small sec" onclick="toggle('settings')">⚙ Cài đặt</button>
+  </span>
 </header>
 
 <div class="card hidden" id="settings">
@@ -82,6 +85,7 @@
   <div class="row">
     <button class="sec small" onclick="pasteBtn('migo')">📋 Dán ảnh</button>
     <button class="sec small" onclick="pickFile('migo')">📁 Chọn file ảnh</button>
+    <button class="sec small" onclick="clearSide('migo')">🗑 Xoá MIGO</button>
   </div>
   <div id="snaps"></div>
   <img id="thumbMigo" class="thumb">
@@ -96,6 +100,7 @@
   <div class="row">
     <button class="sec small" onclick="pasteBtn('bbgh')">📋 Dán ảnh</button>
     <button class="sec small" onclick="pickFile('bbgh')">📁 Chọn file ảnh</button>
+    <button class="sec small" onclick="clearSide('bbgh')">🗑 Xoá BBGH</button>
   </div>
   <input type="file" id="fileIn" accept="image/*" style="display:none">
   <img id="thumbBbgh" class="thumb">
@@ -124,6 +129,18 @@
 </div>
 
 <div class="card hidden" id="resCard"><div id="resBox"></div></div>
+
+<div id="chooser" style="display:none;position:fixed;inset:0;background:#0007;z-index:150;align-items:center;justify-content:center">
+  <div class="card" style="width:min(92vw,380px);text-align:center">
+    <img id="chooseImg" style="width:100%;max-height:40vh;object-fit:contain;border:1px solid #ddd;border-radius:6px">
+    <p><b>Ảnh vừa dán là của:</b></p>
+    <div class="row">
+      <button onclick="chooseKind('migo')">🖥 MIGO</button>
+      <button class="green" onclick="chooseKind('bbgh')">📄 BBGH</button>
+    </div>
+    <div class="row"><button class="sec small" onclick="chooseKind('')">Huỷ</button></div>
+  </div>
+</div>
 
 <!-- CAMERA -->
 <div id="cam">
@@ -381,13 +398,34 @@ document.addEventListener('paste', e => {
   for (const it of items) {
     if (it.type.indexOf('image') === 0) {
       e.preventDefault();
-      const a = document.activeElement;
-      const kind = a && a.dataset && a.dataset.kind ? a.dataset.kind : (st.migo ? 'bbgh' : 'migo');
-      blobToShot(kind, it.getAsFile());
+      const a = document.activeElement, f = it.getAsFile();
+      if (a && a.dataset && a.dataset.kind) { blobToShot(a.dataset.kind, f); return; }
+      chooseBlob = f;                                   // chưa chọn ô: hỏi ảnh này là MIGO hay BBGH
+      $('chooseImg').src = URL.createObjectURL(f);
+      $('chooser').style.display = 'flex';
       return;
     }
   }
 });
+
+let chooseBlob = null;
+function chooseKind(kind){
+  $('chooser').style.display = 'none';
+  if (kind && chooseBlob) blobToShot(kind, chooseBlob);
+  chooseBlob = null;
+}
+
+function clearSide(kind){
+  if (kind === 'migo') {
+    st.migo = null; st.imgMigo = ''; st.urlMigo = ''; st.snaps = []; $('snaps').innerHTML = '';
+  } else {
+    st.bbgh = null; st.imgBbgh = ''; st.urlBbgh = ''; $('bbghNo').value = '';
+  }
+  const th = kind === 'migo' ? 'thumbMigo' : 'thumbBbgh';
+  $(th).style.display = 'none'; $(th).src = '';
+  say(kind === 'migo' ? 'msgMigo' : 'msgBbgh', 'Đã xoá. Dán / chụp lại ảnh.', 'ok');
+  buildCompare();
+}
 
 async function pasteBtn(kind){
   try {
