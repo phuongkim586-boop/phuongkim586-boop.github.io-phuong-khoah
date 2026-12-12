@@ -34,6 +34,8 @@
   .hidden{display:none}
   #photos{position:sticky;top:0;z-index:5;background:#fff;display:flex;gap:6px;padding-bottom:6px}
   #photos img{flex:1;min-width:0;max-height:30vh;object-fit:contain;border:1px solid #ddd;border-radius:6px}
+  .paste{margin-top:8px;border:2px dashed #90caf9;border-radius:8px;padding:12px;text-align:center;color:#1565c0;font-size:14px;cursor:pointer;outline:none}
+  .paste:focus{border-color:#1565c0;background:#e3f2fd}
   /* ===== Camera ===== */
   #cam{position:fixed;inset:0;background:#000;z-index:100;display:none;flex-direction:column}
   #cam video{flex:1;width:100%;object-fit:cover;min-height:0}
@@ -71,6 +73,11 @@
     <button class="sec" onclick="loadPending()">💻 Lấy từ máy tính</button>
     <button onclick="openCam('migo')">📷 Quét màn hình MIGO</button>
   </div>
+  <div class="paste" tabindex="0" data-kind="migo" onclick="this.focus()">🖥 Chụp MIGO bằng <b>Snipping Tool</b> (Win+Shift+S)<br>rồi bấm vào ô này và <b>Ctrl+V</b></div>
+  <div class="row">
+    <button class="sec small" onclick="pasteBtn('migo')">📋 Dán ảnh</button>
+    <button class="sec small" onclick="pickFile('migo')">📁 Chọn file ảnh</button>
+  </div>
   <div id="snaps"></div>
   <img id="thumbMigo" class="thumb">
   <div id="msgMigo" class="msg"></div>
@@ -80,6 +87,12 @@
 <div class="card">
   <div class="step"><span>2</span>Biên bản giao hàng</div>
   <div class="row"><button class="green" onclick="openCam('bbgh')">📷 Quét BBGH</button></div>
+  <div class="paste" tabindex="0" data-kind="bbgh" onclick="this.focus()">🖥 BBGH dạng file/ảnh trên máy tính: chụp bằng <b>Snipping Tool</b><br>rồi bấm vào ô này và <b>Ctrl+V</b></div>
+  <div class="row">
+    <button class="sec small" onclick="pasteBtn('bbgh')">📋 Dán ảnh</button>
+    <button class="sec small" onclick="pickFile('bbgh')">📁 Chọn file ảnh</button>
+  </div>
+  <input type="file" id="fileIn" accept="image/*" style="display:none">
   <img id="thumbBbgh" class="thumb">
   <label>Số BBGH</label><input id="bbghNo">
   <div id="msgBbgh" class="msg"></div>
@@ -308,6 +321,55 @@ function resetAll(){
   $('snaps').innerHTML = ''; $('bbghNo').value = '';
   $('cmpCard').classList.add('hidden'); $('resCard').classList.add('hidden');
   window.scrollTo(0, 0);
+}
+
+/* ================= ẢNH TỪ MÁY TÍNH: SNIPPING TOOL / DÁN / CHỌN FILE ================= */
+function blobToShot(kind, blob){
+  const img = new Image();
+  img.onload = () => {
+    const k = Math.min(1, 2000 / Math.max(img.width, img.height));   // ảnh chụp màn hình giữ nét chữ
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(img.src);
+    onCaptured(kind, c.toDataURL('image/jpeg', 0.92));
+  };
+  img.onerror = () => alert('Không đọc được ảnh');
+  img.src = URL.createObjectURL(blob);
+}
+
+// Ctrl+V ở bất kỳ đâu: vào ô đang chọn; chưa chọn ô thì chưa có MIGO -> MIGO, có rồi -> BBGH
+document.addEventListener('paste', e => {
+  const items = (e.clipboardData && e.clipboardData.items) || [];
+  for (const it of items) {
+    if (it.type.indexOf('image') === 0) {
+      e.preventDefault();
+      const a = document.activeElement;
+      const kind = a && a.dataset && a.dataset.kind ? a.dataset.kind : (st.migo ? 'bbgh' : 'migo');
+      blobToShot(kind, it.getAsFile());
+      return;
+    }
+  }
+});
+
+async function pasteBtn(kind){
+  try {
+    const items = await navigator.clipboard.read();
+    for (const it of items) {
+      const t = it.types.find(x => x.indexOf('image') === 0);
+      if (t) { blobToShot(kind, await it.getType(t)); return; }
+    }
+    alert('Bộ nhớ tạm chưa có ảnh. Chụp bằng Snipping Tool (Win+Shift+S) trước.');
+  } catch (e) {
+    alert('Trình duyệt chưa cho đọc bộ nhớ tạm. Bấm vào ô nét đứt rồi nhấn Ctrl+V.');
+  }
+}
+
+function pickFile(kind){
+  const f = $('fileIn');
+  f.onchange = () => { if (f.files[0]) blobToShot(kind, f.files[0]); f.value = ''; };
+  f.click();
 }
 
 /* ================= CAMERA: KHUNG NGẮM, TỰ BẮT NÉT, TỰ CHỤP ================= */
